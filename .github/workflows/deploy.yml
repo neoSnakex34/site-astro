@@ -90,7 +90,18 @@ jobs:
           # so a mismatch with SCW_REGION is visible here immediately.
           rclone lsd scw:
 
-          rclone sync "dist/_astro" "scw:${{ vars.SCW_BUCKET }}/_astro" \
+          # Diagnostic: show what is currently in the bucket (a stray object
+          # named exactly "_astro" makes a subdir FS root unopenable).
+          rclone lsl "scw:${{ vars.SCW_BUCKET }}" | head -20 || true
+
+          # Both syncs run against the bucket root, not against a subpath:
+          # opening "bucket/_astro" as a file system fails when an object
+          # named "_astro" exists. S3 has no real directories, so filtering
+          # from the root works regardless. sync also deletes objects that
+          # are no longer in the build (within the filter scope).
+          rclone sync "dist" "scw:${{ vars.SCW_BUCKET }}" \
+            --filter "+ _astro/**" \
+            --filter "- *" \
             --header-upload "Cache-Control: public, max-age=31536000, immutable"
 
           rclone sync "dist" "scw:${{ vars.SCW_BUCKET }}" \

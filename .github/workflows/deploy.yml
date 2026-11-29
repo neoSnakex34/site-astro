@@ -51,8 +51,16 @@ jobs:
       - name: Build
         run: yarn build
 
-      # Sync dist/ to the Scaleway bucket with rclone (preinstalled on
-      # GitHub runners). rclone sync also deletes objects that are no longer
+      # rclone is not preinstalled on the current GitHub runner images.
+      # Official binary, so the --header-upload flag is guaranteed present.
+      - name: Install rclone
+        run: |
+          curl -fsSL https://downloads.rclone.org/rclone-current-linux-amd64.zip -o /tmp/rclone.zip
+          unzip -o /tmp/rclone.zip -d /tmp
+          sudo install -m 755 /tmp/rclone-*-linux-amd64/rclone /usr/local/bin/rclone
+          rclone version
+
+      # Sync dist/ to the Scaleway bucket with rclone. rclone sync also deletes objects that are no longer
       # in the build, so the old deploy is replaced completely. The remote
       # is configured entirely through RCLONE_CONFIG_* env vars, so no
       # config file and no stored credentials on the runner image.

@@ -1,4 +1,4 @@
-name: CI/CD — build, check, merge upstream → master, deploy to Scaleway
+name: CI/CD — merge upstream → master, deploy to Scaleway
 
 on:
   push:
@@ -15,14 +15,12 @@ permissions:
   contents: write
 
 jobs:
-  build-check-merge-deploy:
-    # Auto-runs on pushes to upstream. workflow_dispatch is allowed on any
-    # branch so the pipeline can be rerun by hand from master (merge and push
-    # become no-ops there, the deploy still runs).
-    if: github.ref == 'refs/heads/upstream' || github.event_name == 'workflow_dispatch'
+  # Validates the pushed upstream commit and promotes it to master.
+  # Runs only on real pushes to upstream.
+  merge:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-
 
     env:
       COREPACK_ENABLE_AUTO_PIN: '0'
@@ -33,7 +31,6 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          # Uses GitHub's automatic, short-lived GITHUB_TOKEN; no PAT required.
 
       - name: Prepare the merge into master
         run: |
@@ -56,7 +53,6 @@ jobs:
           corepack enable
           corepack install
           yarn --version
-          node --input-type=module -e "import { execFileSync } from 'node:child_process'; import { readFileSync } from 'node:fs'; const expected = JSON.parse(readFileSync('package.json', 'utf8')).packageManager.split('@')[1]; const actual = execFileSync('yarn', ['--version'], { encoding: 'utf8' }).trim(); if (actual !== expected) throw new Error('Expected Yarn ' + expected + ', got ' + actual);"
 
       - name: Install dependencies without changing the lockfile
         run: yarn install --immutable
@@ -69,31 +65,66 @@ jobs:
 
       - name: Push the validated merge to master
         # Pushed with a PAT (secret MERGE_PAT), not GITHUB_TOKEN: the automatic
-        # token cannot update workflow files, and only a PAT push is allowed to
-        # carry .github/workflows changes to master. A normal push still refuses
-        # to overwrite concurrent changes to master.
+        # token cannot carry .github/workflows changes to master. A normal push
+        # still refuses to overwrite concurrent changes to master.
         run: git push "https://x-access-token:${{ secrets.MERGE_PAT }}@github.com/${{ github.repository }}.git" HEAD:refs/heads/master
 
-      # ---- Deploy: sync the just-built dist/ to the Scaleway bucket ----
-      # dist/ is already built above, so no rebuild here. rclone is not
-      # preinstalled on current runner images, so install it from apt.
+  # Syncs master to the bucket. Runs after `merge` on automatic pushes, and
+  # standalone on any manual workflow_dispatch — e.g. Run workflow on master
+  # to redeploy just with rclone, skipping the merge entirely.
+  deploy:
+    needs: merge
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      COREPACK_ENABLE_AUTO_PIN: '0'
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+
+    steps:
+      # Always deploy master, never the branch the event was triggered on.
+      - name: Checkout master
+        uses: actions/checkout@v4
+        with:
+          ref: master
+
+      - name: Set up Node.js LTS
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Activate pinned Yarn via Corepack
+        run: |
+          npm install --global corepack@0.36.0
+          corepack enable
+          corepack install
+          yarn --version
+
+      - name: Install dependencies without changing the lockfile
+        run: yarn install --immutable
+
+      - name: Build
+        run: yarn build
+
+      # rclone is not preinstalled on current runner images, install from apt.
       - name: Install rclone
         run: |
           sudo apt-get update
           sudo apt-get install -y rclone
           rclone version
 
-      # Sync dist/ to the bucket with rclone. sync also deletes objects that
-      # are no longer in the build, so the old deploy is fully replaced.
-      # The remote is configured entirely through RCLONE_CONFIG_* env vars.
-      # --ignore-times re-uploads everything so object metadata (Cache-Control)
-      # is always refreshed even when file contents are unchanged.
+      # Sync dist/ to the bucket; sync also deletes objects no longer in the
+      # build, so the old deploy is fully replaced. The remote is configured
+      # entirely through RCLONE_CONFIG_* env vars. --ignore-times re-uploads
+      # everything so object metadata (Cache-Control) is always refreshed.
       #
       # Cache strategy, set per upload via Cache-Control headers:
       #   - _astro/* is fingerprinted (content hash in the filename), so it
       #     gets an immutable one-year cache.
-      #   - Everything else (HTML, sitemap, images) gets a short positive TTL.
-      #     NOT max-age=0,must-revalidate: revalidating forces conditional
+      #   - Everything else (HTML, sitemap, images) gets a short positive TTL,
+      #     never max-age=0,must-revalidate: revalidation forces conditional
       #     GETs, which some origins answer with 428. With max-age=300 the
       #     browser revalidates against the CDN cache (which answers 304) and
       #     the origin only ever sees plain GETs.

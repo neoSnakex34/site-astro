@@ -6,7 +6,7 @@ import Particles from "./Particles.astro";
 interface Props {
   title: string;
   subtitle: string;
-  subparagraph?: string;
+  subparagraph?: string | string[];
   buttonText?: string;
   showButton?: boolean;
   particleOpacity?: number;
@@ -16,11 +16,13 @@ interface Props {
 const {
   title,
   subtitle,
-  subparagraph = "",
+  subparagraph = [],
   buttonText = "",
   showButton = false,
   particleOpacity = 0.4,
 } = Astro.props;
+
+const phrases = Array.isArray(subparagraph) ? subparagraph : [subparagraph];
 
 ---
 <div class="hero relative isolate overflow-hidden w-full bg-base-200 min-h-[calc(100svh-4rem)]">
@@ -33,9 +35,13 @@ const {
         <span class="block text-2xl md:text-2xl font-medium">{title}</span>{" "}
         <span class="block text-5xl md:text-7xl font-bold mt-2">{subtitle}</span>
       </h1>
-      {subparagraph && (
-        <h3 class="text-lg md:text-xl font-normal pt-10 py-6">
-          {subparagraph}
+      {phrases.length > 0 && (
+        <h3 class="text-lg text-center justify-center md:text-xl font-normal pt-10 py-6 ">
+          <span class="text-center text-rotate duration-10000">
+              <span>
+                  {phrases.map((p) => <span>{p}</span>)}
+              </span>
+              </span>
         </h3>
       )}
 
@@ -61,6 +67,14 @@ const {
       rgba(165, 216, 255, 0.10) 40%,
       transparent 70%
     );
+  }
+
+  /* daisyUI's text-rotate spins its child spans; freeze it for users who
+     asked the OS to reduce motion. */
+  @media (prefers-reduced-motion: reduce) {
+    .text-rotate > * {
+      animation: none !important;
+    }
   }
 </style>
 

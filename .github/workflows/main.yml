@@ -74,7 +74,10 @@ jobs:
   # to redeploy just with rclone, skipping the merge entirely.
   deploy:
     needs: merge
-    if: always()
+    # Run after a successful merge, or standalone on manual dispatch (where
+    # merge is skipped). Never after a failed merge: a green deploy must not
+    # hide a broken one.
+    if: ${{ !cancelled() && (needs.merge.result == 'success' || needs.merge.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -117,17 +120,19 @@ jobs:
 
       # Sync dist/ to the bucket; sync also deletes objects no longer in the
       # build, so the old deploy is fully replaced. The remote is configured
-      # entirely through RCLONE_CONFIG_* env vars. --ignore-times re-uploads
-      # everything so object metadata (Cache-Control) is always refreshed.
+      # entirely through RCLONE_CONFIG_* env vars. The second sync uses
+      # --ignore-times so object metadata (Cache-Control) is refreshed even
+      # when file contents are unchanged; _astro files are fingerprinted, so
+      # unchanged ones are skipped entirely.
       #
       # Cache strategy, set per upload via Cache-Control headers:
       #   - _astro/* is fingerprinted (content hash in the filename), so it
       #     gets an immutable one-year cache.
-      #   - Everything else (HTML, sitemap, images) gets a short positive TTL,
-      #     never max-age=0,must-revalidate: revalidation forces conditional
-      #     GETs, which some origins answer with 428. With max-age=300 the
-      #     browser revalidates against the CDN cache (which answers 304) and
-      #     the origin only ever sees plain GETs.
+      #   - Everything else (HTML, sitemap, images) gets a short TTL (5 min),
+      #     so content updates show up quickly without hammering the origin.
+      # Note: 428 responses seen during setup came from Bunny's per-IP
+      # Network Limits (Cdn-Limit header), not from the origin or from
+      # conditional requests — unrelated to these cache headers.
       - name: Sync dist/ to the Scaleway bucket (replacing the old deploy)
         env:
           RCLONE_CONFIG_SCW_TYPE: s3
@@ -139,7 +144,6 @@ jobs:
           set -euo pipefail
           rclone lsd scw:
           rclone sync "dist" "scw:${{ vars.SCW_BUCKET }}" \
-            --ignore-times \
             --filter "+ _astro/**" \
             --filter "- *" \
             --header-upload "Cache-Control: public, max-age=31536000, immutable"

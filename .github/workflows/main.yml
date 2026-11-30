@@ -16,9 +16,9 @@ permissions:
 
 jobs:
   build-check-merge-deploy:
-    # Automatic runs come from pushes to upstream. Manual reruns
-    # (workflow_dispatch) are allowed on any branch: on master the merge is a
-    # no-op and the job just redeploys, which is exactly what a rerun is for.
+    # Auto-runs on pushes to upstream. workflow_dispatch is allowed on any
+    # branch so the pipeline can be rerun by hand from master (merge and push
+    # become no-ops there, the deploy still runs).
     if: github.ref == 'refs/heads/upstream' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -50,12 +50,11 @@ jobs:
           # Do not invoke Yarn for caching before Corepack is installed.
           package-manager-cache: false
 
-      - name: Install Corepack and activate the pinned Yarn Berry
+      - name: Activate pinned Yarn via Corepack
         run: |
           npm install --global corepack@0.36.0
           corepack enable
           corepack install
-          node --version
           yarn --version
           node --input-type=module -e "import { execFileSync } from 'node:child_process'; import { readFileSync } from 'node:fs'; const expected = JSON.parse(readFileSync('package.json', 'utf8')).packageManager.split('@')[1]; const actual = execFileSync('yarn', ['--version'], { encoding: 'utf8' }).trim(); if (actual !== expected) throw new Error('Expected Yarn ' + expected + ', got ' + actual);"
 

@@ -1,4 +1,4 @@
-name: CI/CD — build, check, merge upstream → master
+name: CI/CD — build, check, merge upstream → master, deploy to Scaleway
 
 on:
   push:
@@ -15,8 +15,11 @@ permissions:
   contents: write
 
 jobs:
-  build-check-merge:
-    if: github.ref == 'refs/heads/upstream'
+  build-check-merge-deploy:
+    # Automatic runs come from pushes to upstream. Manual reruns
+    # (workflow_dispatch) are allowed on any branch: on master the merge is a
+    # no-op and the job just redeploys, which is exactly what a rerun is for.
+    if: github.ref == 'refs/heads/upstream' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -66,9 +69,51 @@ jobs:
         run: yarn build
 
       - name: Push the validated merge to master
-        # Pushed with a PAT (secret MERGE_PAT), not GITHUB_TOKEN, for two
-        # reasons: pushes made with the automatic token do not trigger the
-        # deploy workflow on master, and it cannot update workflow files.
-        # A normal push still refuses to overwrite concurrent changes to
-        # master.
+        # Pushed with a PAT (secret MERGE_PAT), not GITHUB_TOKEN: the automatic
+        # token cannot update workflow files, and only a PAT push is allowed to
+        # carry .github/workflows changes to master. A normal push still refuses
+        # to overwrite concurrent changes to master.
         run: git push "https://x-access-token:${{ secrets.MERGE_PAT }}@github.com/${{ github.repository }}.git" HEAD:refs/heads/master
+
+      # ---- Deploy: sync the just-built dist/ to the Scaleway bucket ----
+      # dist/ is already built above, so no rebuild here. rclone is not
+      # preinstalled on current runner images, so install it from apt.
+      - name: Install rclone
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rclone
+          rclone version
+
+      # Sync dist/ to the bucket with rclone. sync also deletes objects that
+      # are no longer in the build, so the old deploy is fully replaced.
+      # The remote is configured entirely through RCLONE_CONFIG_* env vars.
+      # --ignore-times re-uploads everything so object metadata (Cache-Control)
+      # is always refreshed even when file contents are unchanged.
+      #
+      # Cache strategy, set per upload via Cache-Control headers:
+      #   - _astro/* is fingerprinted (content hash in the filename), so it
+      #     gets an immutable one-year cache.
+      #   - Everything else (HTML, sitemap, images) gets a short positive TTL.
+      #     NOT max-age=0,must-revalidate: revalidating forces conditional
+      #     GETs, which some origins answer with 428. With max-age=300 the
+      #     browser revalidates against the CDN cache (which answers 304) and
+      #     the origin only ever sees plain GETs.
+      - name: Sync dist/ to the Scaleway bucket (replacing the old deploy)
+        env:
+          RCLONE_CONFIG_SCW_TYPE: s3
+          RCLONE_CONFIG_SCW_PROVIDER: Other
+          RCLONE_CONFIG_SCW_ENDPOINT: https://s3.${{ vars.SCW_REGION }}.scw.cloud
+          RCLONE_CONFIG_SCW_ACCESS_KEY_ID: ${{ secrets.SCW_ACCESS_KEY }}
+          RCLONE_CONFIG_SCW_SECRET_ACCESS_KEY: ${{ secrets.SCW_SECRET_KEY }}
+        run: |
+          set -euo pipefail
+          rclone lsd scw:
+          rclone sync "dist" "scw:${{ vars.SCW_BUCKET }}" \
+            --ignore-times \
+            --filter "+ _astro/**" \
+            --filter "- *" \
+            --header-upload "Cache-Control: public, max-age=31536000, immutable"
+          rclone sync "dist" "scw:${{ vars.SCW_BUCKET }}" \
+            --ignore-times \
+            --exclude "_astro/**" \
+            --header-upload "Cache-Control: public, max-age=300"

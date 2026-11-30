@@ -29,11 +29,10 @@ export default defineConfig({
     "/posts/post-1": "/blog/post-1",
     "/posts/post-2": "/blog/post-2",
     "/posts/post-3": "/blog/post-3",
-    // CVs live in the private Scaleway bucket (CI uploads) and are
-    // served by the francescojames-cv Cloudflare Pages project at
-    // cv.francescojames.dev, so Cloudflare's edge absorbs link
-    // hammering and the bucket is never publicly readable. PDFs are
-    // served inline. These stubs keep the short URLs working.
+    // CVs live in the private Scaleway bucket and are served through Bunny
+    // CDN at cv.francescojames.dev (CNAME -> the fj-cv pull zone), so the
+    // bucket is never publicly readable and Bunny absorbs link hammering.
+    // PDFs are served inline. These stubs keep the short URLs working.
     "/cv": "https://cv.francescojames.dev/cv/cv.pdf",
     "/cv-ita": "https://cv.francescojames.dev/cv/cv-ita.pdf",
   },

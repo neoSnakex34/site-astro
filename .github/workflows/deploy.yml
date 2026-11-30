@@ -66,10 +66,13 @@ jobs:
       # Cache strategy, set per upload via Cache-Control headers:
       #   - _astro/* is fingerprinted (the content hash is in the filename),
       #     so it gets an immutable, one-year cache.
-      #   - Everything else (HTML, sitemap, images) has stable filenames
-      #     whose content changes on deploy, so it gets max-age=0 with
-      #     must-revalidate: Bunny revalidates with the bucket on each edge
-      #     miss and deploys are visible on the next request, no purge needed.
+      #   - Everything else (HTML, sitemap, images) gets a short positive
+      #     TTL. NOT max-age=0,must-revalidate: Scaleway S3 answers 428
+      #     Precondition Required to conditional GETs (If-None-Match /
+      #     If-Modified-Since), and must-revalidate forces browsers to send
+      #     them, so images would fail to paint. With max-age=300 the
+      #     browser revalidates against Bunny (which answers 304 from its
+      #     own cache) and the origin only ever sees plain GETs.
       #
       # If the bucket ever returns 403 on new objects, add
       #   --header-upload "x-amz-acl: public-read"
@@ -104,4 +107,4 @@ jobs:
 
           rclone sync "dist" "scw:${{ vars.SCW_BUCKET }}" \
             --exclude "_astro/**" \
-            --header-upload "Cache-Control: public, max-age=0, must-revalidate"
+            --header-upload "Cache-Control: public, max-age=300"
